@@ -4,13 +4,13 @@
 Batch in, one integer per instance out: fewest subsets covering
 {0..U-1}, or -1 if impossible (U <= 40, M <= 64, T <= 64).
 
-Approach: iterative deepening on the answer. A greedy cover caps
-the optimum from above and a packing bound floors it; for each
-candidate k in between, a depth-limited exact search either finds
-a k-cover or proves none exists. The search branches on the
-uncovered element covered by the fewest subsets, tries larger
-gains first, and prunes with the packing bound (uncovered
-elements no single subset can pair up) plus a gain ceiling.
+Approach: branch and bound. A greedy cover caps the optimum from
+above; the search branches on the uncovered element covered by
+the fewest subsets, tries larger gains first, drops dominated
+options, and prunes with a packing bound (uncovered elements no
+single subset can pair up), a gain ceiling, and a visited map.
+Implied elements (covered by every subset covering another) are
+removed up front.
 
 Grader IO: the only /input/<id>.in -> /output/<id>.out. A file
 argument or stdin answers on stdout for local checks.
@@ -63,6 +63,32 @@ def min_cover(universe, raw_masks):
     full, masks = prepared
     if full in masks:
         return 1
+    # Drop implied elements: if every subset covering e2 also covers
+    # e1, covering e2 covers e1, so e1 needs no branch of its own.
+    cover = [0] * universe
+    for i, m in enumerate(masks):
+        rest = m
+        while rest:
+            bit = rest & -rest
+            cover[bit.bit_length() - 1] |= 1 << i
+            rest ^= bit
+    keep = full
+    for e1 in range(universe):
+        for e2 in range(universe):
+            if (e1 != e2 and keep >> e2 & 1
+                    and cover[e1] | cover[e2] == cover[e1]):
+                keep &= ~(1 << e1)
+                break
+    if keep != full:
+        masks = sorted({m & keep for m in masks if m & keep},
+                       key=lambda m: (-m.bit_count(), m))
+        maximal = []
+        for m in masks:
+            if all(m | big != big for big in maximal):
+                maximal.append(m)
+        masks, full = maximal, keep
+        if full in masks:
+            return 1
     by_element = [[] for _ in range(universe)]
     together = [0] * universe
     for m in masks:
@@ -73,29 +99,53 @@ def min_cover(universe, raw_masks):
             by_element[e].append(m)
             together[e] |= m
             rest ^= bit
+    for opts in by_element:
+        opts.sort(key=lambda m: (-m.bit_count(), m))
+    widest = max(m.bit_count() for m in masks)
 
     def packing(left):
-        count = 0
-        while left:
-            bit = left & -left
-            count += 1
-            left &= ~together[bit.bit_length() - 1]
-        return count
+        # Two greedy maximal packings; take the stronger bound.
+        best = 0
+        for reverse in (False, True):
+            rest, count = left, 0
+            while rest:
+                if reverse:
+                    e = rest.bit_length() - 1
+                else:
+                    e = (rest & -rest).bit_length() - 1
+                count += 1
+                rest &= ~together[e]
+            if count > best:
+                best = count
+        return best
 
-    def can(left, budget, memo):
+    best = [greedy_count(full, masks)]
+    memo = {}
+
+    def search(left, used):
         if not left:
-            return True
-        if budget == 0:
-            return False
+            if used < best[0]:
+                best[0] = used
+            return
+        budget = best[0] - used - 1
+        if budget < 0:
+            return
+        if memo.get(left, 99) <= used:
+            return
         if packing(left) > budget:
-            return False
-        widest = max((m & left).bit_count() for m in masks)
-        if -(-left.bit_count() // widest) > budget:
-            return False
-        if memo.get(left, -1) >= budget:
-            return False
-        memo[left] = budget
-        # Element with the fewest covering subsets branches least.
+            memo[left] = used
+            return
+        need = left.bit_count()
+        if need > budget * widest:
+            memo[left] = used
+            return
+        if need > (budget - 1) * widest and budget > 0:
+            gains = sorted([(m & left).bit_count() for m in masks],
+                           reverse=True)
+            if sum(gains[:budget]) < need:
+                memo[left] = used
+                return
+        memo[left] = used
         options, rest = None, left
         while rest:
             bit = rest & -rest
@@ -105,16 +155,23 @@ def min_cover(universe, raw_masks):
                 if len(opts) == 1:
                     break
             rest ^= bit
-        for m in sorted(options, key=lambda s: (-(s & left).bit_count(), s)):
-            if can(left & ~m, budget - 1, memo):
-                return True
-        return False
+        gains = []
+        seen = set()
+        for m in options:
+            g = m & left
+            if g not in seen:
+                seen.add(g)
+                gains.append(g)
+        gains.sort(key=int.bit_count, reverse=True)
+        maximal = []
+        for g in gains:
+            if all(g | big != big for big in maximal):
+                maximal.append(g)
+        for g in maximal:
+            search(left & ~g, used + 1)
 
-    upper = greedy_count(full, masks)
-    for k in range(max(1, packing(full)), upper):
-        if can(full, k, {}):
-            return k
-    return upper
+    search(full, 0)
+    return best[0]
 
 
 def run_batch(data):
