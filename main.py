@@ -32,7 +32,7 @@ def prepare(universe, masks):
     if union != full:
         return None
     # Keep only maximal sets: a subset of another is never better.
-    ordered = sorted(uniq, key=lambda m: m.bit_count(), reverse=True)
+    ordered = sorted(uniq, key=lambda m: (-m.bit_count(), m))
     maximal = []
     for m in ordered:
         if all(m | big != big for big in maximal):
@@ -105,7 +105,7 @@ def min_cover(universe, raw_masks):
                 if len(opts) == 1:
                     break
             rest ^= bit
-        for m in sorted(options, key=lambda s: -(s & left).bit_count()):
+        for m in sorted(options, key=lambda s: (-(s & left).bit_count(), s)):
             if can(left & ~m, budget - 1, memo):
                 return True
         return False
